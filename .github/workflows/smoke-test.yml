@@ -1,0 +1,49 @@
+name: Smoke test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  smoke-test:
+    # Skip in the template repository itself, where client and server are empty
+    if: github.repository != 'collab-uniba/esonero_reti_udp_inf_26-27'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Build client and server
+        run: |
+          LIBS=""
+          if [ "$RUNNER_OS" = "Windows" ]; then LIBS="-lws2_32"; fi
+          gcc --version | head -n 1
+          mkdir -p build
+          gcc -Wall -o build/client-project client-project/src/*.c $LIBS
+          gcc -Wall -o build/server-project server-project/src/*.c $LIBS
+
+      - name: Keep the ephemeral ports away from the test ports
+        # 56700-56703 fall inside the OS ephemeral port range: an outgoing
+        # socket (the client tests, the runner itself) may get 56700 as
+        # local port and the server's bind then fails
+        run: |
+          case "$RUNNER_OS" in
+            Linux)   sudo sysctl -w net.ipv4.ip_local_port_range="32768 56000" ;;
+            macOS)   sudo sysctl -w net.inet.ip.portrange.last=56000 ;;
+            Windows) netsh int ipv4 set dynamicport udp start=49152 num=6000 ;;
+          esac
+
+      - name: Run smoke test
+        run: python .github/scripts/smoke_test.py build/client-project build/server-project
